@@ -1,0 +1,42 @@
+@host = http://localhost:5050
+
+GET {{host}}/api/v1/students
+
+###
+
+GET {{host}}/api/v1/students?name=ali
+
+###
+
+GET {{host}}/api/v1/students/1
+
+###
+
+POST {{host}}/api/v1/students
+Content-Type: application/json
+
+{ "name": "Sara", "email": "sara@example.com" }
+
+###
+
+# 400: missing name
+POST {{host}}/api/v1/students
+Content-Type: application/json
+
+{ "name": "", "email": "x@example.com" }
+
+###
+
+PUT {{host}}/api/v1/students/1
+Content-Type: application/json
+
+{ "name": "Ali Hassan", "email": "ali@example.com" }
+
+###
+
+DELETE {{host}}/api/v1/students/1
+
+###
+
+# 404 after delete
+GET {{host}}/api/v1/students/1

@@ -1,38 +1,38 @@
 @host = http://localhost:5050
 
 ### Anyone can read blogs
-GET {{host}}/api/v1/blogs
+GET {{host}}/blogs
 
 ### 401: writing needs a token
-POST {{host}}/api/v1/blogs
+POST {{host}}/blogs
 Content-Type: application/json
 
 { "title": "Hello", "body": "My first post" }
 
-### 1. Create a token: copy "value" from the response
-POST {{host}}/api/v1/tokens
+### 1. Get a token: copy "value" from the response
+POST {{host}}/tokens
 
 ###
 @token = paste-token-value-here
 
 ### 2. Create a blog with the token
-POST {{host}}/api/v1/blogs
+POST {{host}}/blogs
 Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "title": "Hello", "body": "My first post" }
 
 ### Update it
-PUT {{host}}/api/v1/blogs/1
+PUT {{host}}/blogs/1
 Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "title": "Hello again", "body": "Edited post" }
 
 ### Delete it
-DELETE {{host}}/api/v1/blogs/1
+DELETE {{host}}/blogs/1
 Authorization: Bearer {{token}}
 
 ### 3. Log out: delete the current token; writing returns 401 again
-DELETE {{host}}/api/v1/tokens
+DELETE {{host}}/tokens
 Authorization: Bearer {{token}}

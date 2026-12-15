@@ -1,42 +1,51 @@
 @host = http://localhost:5050
 
+### 1. Register (the first account becomes admin)
+POST {{host}}/api/v1/auth/register
+Content-Type: application/json
+
+{ "username": "admin", "password": "Admin12345" }
+
+### 2. Register a normal user
+POST {{host}}/api/v1/auth/register
+Content-Type: application/json
+
+{ "username": "sara", "password": "Sara12345" }
+
+### 3. Log in: copy accessToken and refreshToken from the response
+POST {{host}}/api/v1/auth/login
+Content-Type: application/json
+
+{ "username": "sara", "password": "Sara12345" }
+
+###
+@token = paste-accessToken-here
+@refresh = paste-refreshToken-here
+
+### 401 without a token
 GET {{host}}/api/v1/students
 
-###
+### 200 with a token
+GET {{host}}/api/v1/students
+Authorization: Bearer {{token}}
 
-GET {{host}}/api/v1/students?name=ali
+### Who am I?
+GET {{host}}/api/v1/auth/me
+Authorization: Bearer {{token}}
 
-###
-
-GET {{host}}/api/v1/students/1
-
-###
-
+### Create a student
 POST {{host}}/api/v1/students
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
-{ "name": "Sara", "email": "sara@example.com" }
+{ "name": "Lina", "email": "lina@example.com" }
 
-###
-
-# 400: missing name
-POST {{host}}/api/v1/students
-Content-Type: application/json
-
-{ "name": "", "email": "x@example.com" }
-
-###
-
-PUT {{host}}/api/v1/students/1
-Content-Type: application/json
-
-{ "name": "Ali Hassan", "email": "ali@example.com" }
-
-###
-
+### 403 for a user, 204 for an admin
 DELETE {{host}}/api/v1/students/1
+Authorization: Bearer {{token}}
 
-###
+### New token pair (a refresh token works once)
+POST {{host}}/api/v1/auth/refresh
+Content-Type: application/json
 
-# 404 after delete
-GET {{host}}/api/v1/students/1
+{ "refreshToken": "{{refresh}}" }

@@ -1,51 +1,37 @@
 @host = http://localhost:5050
 
-### 1. Register (the first account becomes admin)
-POST {{host}}/api/v1/auth/register
+### Anyone can read blogs
+GET {{host}}/api/v1/blogs
+
+### 401: writing needs a token
+POST {{host}}/api/v1/blogs
 Content-Type: application/json
 
-{ "username": "admin", "password": "Admin12345" }
+{ "title": "Hello", "body": "My first post" }
 
-### 2. Register a normal user
-POST {{host}}/api/v1/auth/register
-Content-Type: application/json
-
-{ "username": "sara", "password": "Sara12345" }
-
-### 3. Log in: copy accessToken and refreshToken from the response
-POST {{host}}/api/v1/auth/login
-Content-Type: application/json
-
-{ "username": "sara", "password": "Sara12345" }
+### 1. Create a token: copy "value" from the response
+POST {{host}}/api/v1/tokens
 
 ###
-@token = paste-accessToken-here
-@refresh = paste-refreshToken-here
+@token = paste-token-value-here
 
-### 401 without a token
-GET {{host}}/api/v1/students
-
-### 200 with a token
-GET {{host}}/api/v1/students
-Authorization: Bearer {{token}}
-
-### Who am I?
-GET {{host}}/api/v1/auth/me
-Authorization: Bearer {{token}}
-
-### Create a student
-POST {{host}}/api/v1/students
+### 2. Create a blog with the token
+POST {{host}}/api/v1/blogs
 Authorization: Bearer {{token}}
 Content-Type: application/json
 
-{ "name": "Lina", "email": "lina@example.com" }
+{ "title": "Hello", "body": "My first post" }
 
-### 403 for a user, 204 for an admin
-DELETE {{host}}/api/v1/students/1
+### Update it
+PUT {{host}}/api/v1/blogs/1
 Authorization: Bearer {{token}}
-
-### New token pair (a refresh token works once)
-POST {{host}}/api/v1/auth/refresh
 Content-Type: application/json
 
-{ "refreshToken": "{{refresh}}" }
+{ "title": "Hello again", "body": "Edited post" }
+
+### Delete it
+DELETE {{host}}/api/v1/blogs/1
+Authorization: Bearer {{token}}
+
+### 3. Delete the token (log out); writing returns 401 again
+DELETE {{host}}/api/v1/tokens/{{token}}

@@ -1,55 +1,31 @@
-// Day 3 reference solution: the Day 2 student CRUD API, secured with
-// bcrypt password hashing, JWT access tokens, refresh tokens and roles.
+// Day 3 example: a blog API secured with tokens stored in a database table.
+//
+//   tokens  POST   /api/v1/tokens          create a token (valid 1 hour)
+//           DELETE /api/v1/tokens/{value}  delete it (log out)
+//   blogs   GET    /api/v1/blogs           anyone
+//           GET    /api/v1/blogs/{id}      anyone
+//           POST   /api/v1/blogs           needs a token
+//           PUT    /api/v1/blogs/{id}      needs a token
+//           DELETE /api/v1/blogs/{id}      needs a token
+//
+// Send the token as:  Authorization: Bearer <value>
 
-using System.Security.Claims;
 using System.Security.Cryptography;
-using System.Text;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.IdentityModel.JsonWebTokens;
-using Microsoft.IdentityModel.Tokens;
+using Dapper;
+using Microsoft.Data.Sqlite;
 using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// ---- JWT settings (appsettings.json, section "Jwt") ----
-var jwt = builder.Configuration.GetSection("Jwt");
-var issuer = jwt["Issuer"]!;
-var audience = jwt["Audience"]!;
-var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt["Key"]!));
-var accessTokenLifetime = TimeSpan.FromMinutes(jwt.GetValue("AccessTokenMinutes", 15));
-var refreshTokenLifetime = TimeSpan.FromDays(jwt.GetValue("RefreshTokenDays", 7));
-
-// ---- Authentication: who are you? (401 when missing or invalid) ----
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
-    {
-        options.MapInboundClaims = false; // keep short claim names: sub, name, role
-        options.TokenValidationParameters = new TokenValidationParameters
-        {
-            ValidIssuer = issuer,
-            ValidAudience = audience,
-            IssuerSigningKey = key,
-            ValidateLifetime = true,
-            ClockSkew = TimeSpan.Zero,      // expire exactly on time
-            NameClaimType = "name",
-            RoleClaimType = "role",
-        };
-    });
-
-// ---- Authorization: what may you do? (403 when not allowed) ----
-builder.Services.AddAuthorizationBuilder()
-    .AddPolicy("AdminOnly", policy => policy.RequireRole("admin"));
-
-// ---- Swagger, with an Authorize button for the Bearer token ----
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
+    // Adds an Authorize button to Swagger: paste a token value there.
     options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
         Type = SecuritySchemeType.Http,
         Scheme = "bearer",
-        BearerFormat = "JWT",
-        Description = "Paste the accessToken from /api/v1/auth/login",
+        Description = "Paste the value from POST /api/v1/tokens",
     });
     options.AddSecurityRequirement(new OpenApiSecurityRequirement
     {
@@ -61,172 +37,120 @@ builder.Services.AddSwaggerGen(options =>
 });
 
 var app = builder.Build();
-
 app.UseSwagger();
 app.UseSwaggerUI();
-app.UseAuthentication();
-app.UseAuthorization();
 
-app.MapGet("/", () => "Hello, World!");
+// ---------------------------------------------------------------------
+// Database: one SQLite file with two tables
+// ---------------------------------------------------------------------
+SqliteConnection Db() => new("Data Source=blog.db");
 
-// ---- In-memory stores (reset on restart) ----
-var users = new List<User>();
-var refreshTokens = new Dictionary<string, RefreshToken>();
-var students = new List<Student> { new(1, "Ali", "ali@example.com") };
-var nextStudentId = 2;
-
-// =====================================================================
-// Auth endpoints
-// =====================================================================
-var auth = app.MapGroup("/api/v1/auth");
-
-// Register: hash the password with bcrypt, never store it in clear text.
-// The first account becomes admin so the class can test roles.
-auth.MapPost("/register", (Credentials input) =>
+using (var db = Db())
 {
-    if (string.IsNullOrWhiteSpace(input.Username) || (input.Password?.Length ?? 0) < 8)
-        return Results.BadRequest("Username is required and the password needs 8+ characters.");
+    db.Execute("""
+        CREATE TABLE IF NOT EXISTS blogs (
+            id    INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            body  TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS tokens (
+            value    TEXT PRIMARY KEY,
+            expireAt INTEGER NOT NULL  -- Unix time in seconds
+        );
+        """);
+}
 
-    if (users.Any(u => u.Username.Equals(input.Username, StringComparison.OrdinalIgnoreCase)))
-        return Results.Conflict("That username is taken.");
+// ---------------------------------------------------------------------
+// Tokens: create and delete only
+// ---------------------------------------------------------------------
+var tokens = app.MapGroup("/api/v1/tokens");
 
-    var role = users.Count == 0 ? "admin" : "user";
-    var hash = BCrypt.Net.BCrypt.HashPassword(input.Password, workFactor: 12);
-    var user = new User(users.Count + 1, input.Username, hash, role);
-    users.Add(user);
+tokens.MapPost("/", () =>
+{
+    var token = new Token(
+        Value: Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),     // 64 random hex characters
+        ExpireAt: DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds());   // now + 1 hour
 
-    return Results.Created($"/api/v1/auth/users/{user.Id}", new { user.Id, user.Username, user.Role });
+    using var db = Db();
+    db.Execute("INSERT INTO tokens (value, expireAt) VALUES (@Value, @ExpireAt)", token);
+    return Results.Created($"/api/v1/tokens/{token.Value}", token);
 });
 
-// Login: check the password, then issue an access token and a refresh token.
-auth.MapPost("/login", (Credentials input) =>
+tokens.MapDelete("/{value}", (string value) =>
 {
-    var user = users.Find(u => u.Username.Equals(input.Username, StringComparison.OrdinalIgnoreCase));
-    if (user is null || !BCrypt.Net.BCrypt.Verify(input.Password, user.PasswordHash))
-        return Results.Unauthorized(); // same answer for both: don't reveal which part was wrong
-
-    return Results.Ok(IssueTokens(user));
+    using var db = Db();
+    var deleted = db.Execute("DELETE FROM tokens WHERE value = @value", new { value });
+    return deleted > 0 ? Results.NoContent() : Results.NotFound();
 });
 
-// Refresh: trade a valid refresh token for a new pair (the old one is used up).
-auth.MapPost("/refresh", (RefreshRequest input) =>
-{
-    if (!refreshTokens.Remove(input.RefreshToken, out var stored) || stored.Expires < DateTime.UtcNow)
-        return Results.Unauthorized();
+// ---------------------------------------------------------------------
+// Blogs: reading is public, writing needs a valid token
+// ---------------------------------------------------------------------
+var blogs = app.MapGroup("/api/v1/blogs");
 
-    var user = users.Find(u => u.Id == stored.UserId);
-    return user is null ? Results.Unauthorized() : Results.Ok(IssueTokens(user));
+blogs.MapGet("/", () =>
+{
+    using var db = Db();
+    return db.Query<Blog>("SELECT id, title, body FROM blogs");
 });
 
-// Logout: revoke the refresh token. The access token stays valid until it expires.
-auth.MapPost("/logout", (RefreshRequest input) =>
+blogs.MapGet("/{id:long}", (long id) =>
 {
-    refreshTokens.Remove(input.RefreshToken);
-    return Results.NoContent();
-}).RequireAuthorization();
-
-// Who am I? Reads the claims from the verified token.
-auth.MapGet("/me", (ClaimsPrincipal user) => new
-{
-    Id = user.FindFirstValue("sub"),
-    Username = user.Identity!.Name,
-    Role = user.FindFirstValue("role"),
-}).RequireAuthorization();
-
-// =====================================================================
-// Student endpoints: any signed-in user can read and write,
-// only an admin can delete.
-// =====================================================================
-var api = app.MapGroup("/api/v1/students").RequireAuthorization();
-
-api.MapGet("/", (string? name) =>
-    name is null
-        ? students
-        : students.Where(x => x.Name.Contains(name, StringComparison.OrdinalIgnoreCase)).ToList());
-
-api.MapGet("/{id:int}", (int id) =>
-{
-    var student = students.Find(x => x.Id == id);
-    return student is null ? Results.NotFound() : Results.Ok(student);
+    using var db = Db();
+    var blog = db.QuerySingleOrDefault<Blog>("SELECT id, title, body FROM blogs WHERE id = @id", new { id });
+    return blog is null ? Results.NotFound() : Results.Ok(blog);
 });
 
-api.MapPost("/", (StudentInput input) =>
+blogs.MapPost("/", (BlogInput input) =>
 {
-    var error = Validate(input);
-    if (error is not null)
-        return Results.BadRequest(error);
+    if (string.IsNullOrWhiteSpace(input.Title) || string.IsNullOrWhiteSpace(input.Body))
+        return Results.BadRequest("Title and body are required.");
 
-    var student = new Student(nextStudentId++, input.Name, input.Email);
-    students.Add(student);
-    return Results.Created($"/api/v1/students/{student.Id}", student);
-});
+    using var db = Db();
+    var id = db.ExecuteScalar<long>(
+        "INSERT INTO blogs (title, body) VALUES (@Title, @Body) RETURNING id", input);
+    return Results.Created($"/api/v1/blogs/{id}", new Blog(id, input.Title, input.Body));
+}).AddEndpointFilter(RequireToken);
 
-api.MapPut("/{id:int}", (int id, StudentInput input) =>
+blogs.MapPut("/{id:long}", (long id, BlogInput input) =>
 {
-    var index = students.FindIndex(x => x.Id == id);
-    if (index < 0)
-        return Results.NotFound();
+    if (string.IsNullOrWhiteSpace(input.Title) || string.IsNullOrWhiteSpace(input.Body))
+        return Results.BadRequest("Title and body are required.");
 
-    var error = Validate(input);
-    if (error is not null)
-        return Results.BadRequest(error);
+    using var db = Db();
+    var updated = db.Execute(
+        "UPDATE blogs SET title = @Title, body = @Body WHERE id = @id",
+        new { id, input.Title, input.Body });
+    return updated > 0 ? Results.Ok(new Blog(id, input.Title, input.Body)) : Results.NotFound();
+}).AddEndpointFilter(RequireToken);
 
-    students[index] = new Student(id, input.Name, input.Email);
-    return Results.Ok(students[index]);
-});
-
-api.MapDelete("/{id:int}", (int id) =>
-    students.RemoveAll(x => x.Id == id) > 0 ? Results.NoContent() : Results.NotFound())
-    .RequireAuthorization("AdminOnly");
+blogs.MapDelete("/{id:long}", (long id) =>
+{
+    using var db = Db();
+    var deleted = db.Execute("DELETE FROM blogs WHERE id = @id", new { id });
+    return deleted > 0 ? Results.NoContent() : Results.NotFound();
+}).AddEndpointFilter(RequireToken);
 
 app.Run();
 
-// =====================================================================
-// Helpers
-// =====================================================================
-
-// A JWT is header.payload.signature. The payload carries the claims;
-// the signature (HMAC-SHA256 with our key) proves nobody changed them.
-string CreateAccessToken(User user)
+// ---------------------------------------------------------------------
+// The guard: runs before an endpoint and returns 401 unless the request
+// carries a token that is in the table and not expired.
+// ---------------------------------------------------------------------
+async ValueTask<object?> RequireToken(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
 {
-    var descriptor = new SecurityTokenDescriptor
-    {
-        Issuer = issuer,
-        Audience = audience,
-        Subject = new ClaimsIdentity(new[]
-        {
-            new Claim("sub", user.Id.ToString()),
-            new Claim("name", user.Username),
-            new Claim("role", user.Role),
-        }),
-        Expires = DateTime.UtcNow.Add(accessTokenLifetime),
-        SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256),
-    };
-    return new JsonWebTokenHandler().CreateToken(descriptor);
+    var header = context.HttpContext.Request.Headers.Authorization.ToString();  // "Bearer 3F9A..."
+    var value = header.StartsWith("Bearer ") ? header["Bearer ".Length..] : "";
+    var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+    using var db = Db();
+    var valid = db.ExecuteScalar<long>(
+        "SELECT COUNT(*) FROM tokens WHERE value = @value AND expireAt > @now",
+        new { value, now }) > 0;
+
+    return valid ? await next(context) : Results.Unauthorized();
 }
 
-TokenResponse IssueTokens(User user)
-{
-    var refreshToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
-    refreshTokens[refreshToken] = new RefreshToken(user.Id, DateTime.UtcNow.Add(refreshTokenLifetime));
-
-    return new TokenResponse(CreateAccessToken(user), refreshToken, (int)accessTokenLifetime.TotalSeconds);
-}
-
-static string? Validate(StudentInput input)
-{
-    if (string.IsNullOrWhiteSpace(input.Name))
-        return "Name is required.";
-    if (string.IsNullOrWhiteSpace(input.Email) || !input.Email.Contains('@'))
-        return "A valid email is required.";
-    return null;
-}
-
-// Types go after the top-level statements.
-record Student(int Id, string Name, string Email);
-record StudentInput(string Name, string Email);
-record User(int Id, string Username, string PasswordHash, string Role);
-record Credentials(string Username, string Password);
-record RefreshRequest(string RefreshToken);
-record RefreshToken(int UserId, DateTime Expires);
-record TokenResponse(string AccessToken, string RefreshToken, int ExpiresIn);
+record Blog(long Id, string Title, string Body);
+record BlogInput(string Title, string Body);
+record Token(string Value, long ExpireAt);

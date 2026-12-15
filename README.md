@@ -1,11 +1,11 @@
 # StudentApi
 
-Reference solution for the C# REST API training: a student CRUD API built with ASP.NET Core Minimal APIs.
+Reference code for the C# REST API training, built with ASP.NET Core Minimal APIs.
 
-| Branch | Day | What it adds |
+| Branch | Day | What it is |
 |---|---|---|
-| `main` | Day 2 | CRUD endpoints, validation, Swagger |
-| `day-3` | Day 3 | bcrypt password hashing, JWT access tokens, refresh tokens, admin/user roles |
+| `main` | Day 2 | Student CRUD API: validation, Swagger |
+| `day-3` | Day 3 | Blog API secured with a `tokens` table in SQLite |
 
 ## Run
 
@@ -15,36 +15,31 @@ Needs the .NET 8 SDK or later (`dotnet --version`).
 dotnet run --urls http://localhost:5050
 ```
 
-Then open http://localhost:5050/swagger, or send the requests in `StudentApi.http`.
+Then open http://localhost:5050/swagger, or send the requests in `StudentApi.http`. The database is a file, `blog.db`, created on first run.
 
-## Auth endpoints (Day 3)
+## Day 3: the two tables
 
-| Method and URL | Body | Success | Errors |
+```sql
+CREATE TABLE blogs  (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL);
+CREATE TABLE tokens (value TEXT PRIMARY KEY, expireAt INTEGER NOT NULL);  -- Unix time in seconds
+```
+
+## Endpoints
+
+| Method and URL | Token? | Success | Errors |
 |---|---|---|---|
-| `POST /api/v1/auth/register` | `{ "username", "password" }` | 201 | 400, 409 |
-| `POST /api/v1/auth/login` | `{ "username", "password" }` | 200 `{ accessToken, refreshToken, expiresIn }` | 401 |
-| `POST /api/v1/auth/refresh` | `{ "refreshToken" }` | 200, new pair | 401 |
-| `POST /api/v1/auth/logout` | `{ "refreshToken" }` | 204 | 401 |
-| `GET /api/v1/auth/me` | | 200 | 401 |
+| `POST /api/v1/tokens` | no | 201 `{ value, expireAt }` | |
+| `DELETE /api/v1/tokens/{value}` | no | 204 | 404 |
+| `GET /api/v1/blogs` | no | 200 | |
+| `GET /api/v1/blogs/{id}` | no | 200 | 404 |
+| `POST /api/v1/blogs` | **yes** | 201 | 400, 401 |
+| `PUT /api/v1/blogs/{id}` | **yes** | 200 | 400, 401, 404 |
+| `DELETE /api/v1/blogs/{id}` | **yes** | 204 | 401, 404 |
 
-The first account registered becomes **admin**; every later one is a **user**.
+Send the token as `Authorization: Bearer <value>`. A token works while it is in the `tokens` table and `expireAt` is later than now; deleting it logs out at once.
 
-## Student endpoints
+In Swagger: run `POST /api/v1/tokens`, copy `value`, press **Authorize** and paste it.
 
-All need `Authorization: Bearer <accessToken>`, or they return 401.
+## What this example leaves out on purpose
 
-| Operation | Method and URL | Success | Errors |
-|---|---|---|---|
-| Create | `POST /api/v1/students` | 201 Created | 400, 401 |
-| Read all | `GET /api/v1/students` (`?name=` filter) | 200 OK | 401 |
-| Read one | `GET /api/v1/students/{id}` | 200 OK | 401, 404 |
-| Update | `PUT /api/v1/students/{id}` | 200 OK | 400, 401, 404 |
-| Delete (admin only) | `DELETE /api/v1/students/{id}` | 204 No Content | 401, 403, 404 |
-
-In Swagger, log in, copy the `accessToken`, press **Authorize** and paste it.
-
-## Security notes
-
-- The JWT key in `appsettings.json` is for training only. Set your own with the `Jwt__Key` environment variable or `dotnet user-secrets`, at least 32 characters.
-- Access tokens last 15 minutes; refresh tokens 7 days and can be used once.
-- Users, tokens and students live in memory and reset on restart.
+Anyone can create a token here, to keep the example small. In a real API, `POST /tokens` would first check a username and a bcrypt-hashed password, and the token would belong to that user.

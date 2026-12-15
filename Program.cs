@@ -1,7 +1,7 @@
 // Day 3 example: a blog API secured with tokens stored in a database table.
 //
 //   tokens  POST   /api/v1/tokens          create a token (valid 1 hour)
-//           DELETE /api/v1/tokens/{value}  delete it (log out)
+//           DELETE /api/v1/tokens          delete the current token (log out)
 //   blogs   GET    /api/v1/blogs           anyone
 //           GET    /api/v1/blogs/{id}      anyone
 //           POST   /api/v1/blogs           needs a token
@@ -76,12 +76,15 @@ tokens.MapPost("/", () =>
     return Results.Created($"/api/v1/tokens/{token.Value}", token);
 });
 
-tokens.MapDelete("/{value}", (string value) =>
+// Log out: delete the token this request was sent with.
+tokens.MapDelete("/", (HttpRequest request) =>
 {
+    var value = request.Headers.Authorization.ToString()["Bearer ".Length..];  // RequireToken checked it
+
     using var db = Db();
-    var deleted = db.Execute("DELETE FROM tokens WHERE value = @value", new { value });
-    return deleted > 0 ? Results.NoContent() : Results.NotFound();
-});
+    db.Execute("DELETE FROM tokens WHERE value = @value", new { value });
+    return Results.NoContent();
+}).AddEndpointFilter(RequireToken);
 
 // ---------------------------------------------------------------------
 // Blogs: reading is public, writing needs a valid token

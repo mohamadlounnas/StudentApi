@@ -29,7 +29,7 @@ CREATE TABLE tokens (value TEXT PRIMARY KEY, expireAt INTEGER NOT NULL);  -- Uni
 | Method and URL | Token? | Success | Errors |
 |---|---|---|---|
 | `POST /api/v1/tokens` | no | 201 `{ value, expireAt }` | |
-| `DELETE /api/v1/tokens/{value}` | no | 204 | 404 |
+| `DELETE /api/v1/tokens` | **yes** | 204, deletes the token you sent | 401 |
 | `GET /api/v1/blogs` | no | 200 | |
 | `GET /api/v1/blogs/{id}` | no | 200 | 404 |
 | `POST /api/v1/blogs` | **yes** | 201 | 400, 401 |

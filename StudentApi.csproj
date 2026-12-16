@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- Run on a newer .NET runtime when .NET 8 isn't installed -->
     <RollForward>Major</RollForward>
+    <UserSecretsId>5edfa37c-3fa1-4ada-9c26-be514afcd451</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>

@@ -3,36 +3,44 @@
 ### Anyone can read blogs
 GET {{host}}/blogs
 
-### 401: writing needs a token
-POST {{host}}/blogs
-Content-Type: application/json
+### Sign in with GitHub: open this one in a browser, not here
+# {{host}}/login
 
-{ "title": "Hello", "body": "My first post" }
-
-### 1. Get a token: copy "value" from the response
-POST {{host}}/tokens
+### Or, in Development, a test login (copy "value")
+POST {{host}}/tokens?user=ali
 
 ###
 @token = paste-token-value-here
 
-### 2. Create a blog with the token
+### Who am I?
+GET {{host}}/me
+Authorization: Bearer {{token}}
+
+### Create a blog: you become its author
 POST {{host}}/blogs
 Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "title": "Hello", "body": "My first post" }
 
-### Update it
+### 400: empty title
+POST {{host}}/blogs
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "title": "", "body": "My first post" }
+
+### Update it (403 if you are not the author)
 PUT {{host}}/blogs/1
 Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "title": "Hello again", "body": "Edited post" }
 
-### Delete it
+### Delete it (403 if you are not the author)
 DELETE {{host}}/blogs/1
 Authorization: Bearer {{token}}
 
-### 3. Log out: delete the current token; writing returns 401 again
+### Log out
 DELETE {{host}}/tokens
 Authorization: Bearer {{token}}
